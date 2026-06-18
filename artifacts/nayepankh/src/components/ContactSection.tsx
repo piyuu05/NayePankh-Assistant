@@ -18,6 +18,7 @@ import { Mail, Phone, MapPin, Send, CheckCircle } from "lucide-react";
 import { SiInstagram, SiX, SiYoutube } from "react-icons/si";
 import { Linkedin } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useCreateContact } from "@workspace/api-client-react";
 
 const schema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters"),
@@ -43,23 +44,34 @@ const contactInfo = [
 
 export function ContactSection() {
   const [submitted, setSubmitted] = useState(false);
-  const [loading, setLoading] = useState(false);
   const { toast } = useToast();
+  const createContact = useCreateContact();
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: { name: "", email: "", subject: "", message: "" },
   });
 
-  const onSubmit = async (_data: FormValues) => {
-    setLoading(true);
-    await new Promise((r) => setTimeout(r, 1200));
-    setLoading(false);
-    setSubmitted(true);
-    toast({
-      title: "Message Sent!",
-      description: "We'll get back to you within 24 hours.",
-    });
+  const onSubmit = (values: FormValues) => {
+    createContact.mutate(
+      { data: values },
+      {
+        onSuccess: () => {
+          setSubmitted(true);
+          toast({
+            title: "Message Sent!",
+            description: "We'll get back to you within 24 hours.",
+          });
+        },
+        onError: () => {
+          toast({
+            title: "Submission Failed",
+            description: "Something went wrong. Please try again.",
+            variant: "destructive",
+          });
+        },
+      }
+    );
   };
 
   return (
@@ -213,11 +225,11 @@ export function ContactSection() {
                   />
                   <Button
                     type="submit"
-                    disabled={loading}
+                    disabled={createContact.isPending}
                     data-testid="button-submit-contact"
                     className="w-full py-6 text-base rounded-xl"
                   >
-                    {loading ? "Sending..." : (
+                    {createContact.isPending ? "Sending..." : (
                       <>
                         <Send className="w-4 h-4 mr-2" />
                         Send Message

@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { CheckCircle, Heart, Clock, Award } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useCreateVolunteer } from "@workspace/api-client-react";
 
 const skills = [
   "Teaching",
@@ -50,8 +51,8 @@ const perks = [
 
 export function VolunteerForm() {
   const [submitted, setSubmitted] = useState(false);
-  const [loading, setLoading] = useState(false);
   const { toast } = useToast();
+  const createVolunteer = useCreateVolunteer();
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -75,15 +76,38 @@ export function VolunteerForm() {
     return [...current, skill];
   };
 
-  const onSubmit = async (_data: FormValues) => {
-    setLoading(true);
-    await new Promise((r) => setTimeout(r, 1500));
-    setLoading(false);
-    setSubmitted(true);
-    toast({
-      title: "Registration Successful!",
-      description: "Welcome to the NayePankh family. We'll be in touch within 48 hours.",
-    });
+  const onSubmit = (values: FormValues) => {
+    createVolunteer.mutate(
+      {
+        data: {
+          fullName: values.fullName,
+          email: values.email,
+          phone: values.phone,
+          city: values.city,
+          age: values.age,
+          occupation: values.occupation,
+          availability: values.availability,
+          skills: values.selectedSkills,
+          message: values.message,
+        },
+      },
+      {
+        onSuccess: () => {
+          setSubmitted(true);
+          toast({
+            title: "Registration Successful!",
+            description: "Welcome to the NayePankh family. We'll be in touch within 48 hours.",
+          });
+        },
+        onError: () => {
+          toast({
+            title: "Submission Failed",
+            description: "Something went wrong. Please try again.",
+            variant: "destructive",
+          });
+        },
+      }
+    );
   };
 
   return (
@@ -175,7 +199,7 @@ export function VolunteerForm() {
                   Welcome to the Family!
                 </h3>
                 <p className="text-muted-foreground max-w-sm">
-                  Your registration has been received. Our team will contact you within 48 hours with next steps.
+                  Your registration has been saved. Our team will contact you within 48 hours with next steps.
                 </p>
                 <Button
                   variant="outline"
@@ -347,11 +371,11 @@ export function VolunteerForm() {
 
                   <Button
                     type="submit"
-                    disabled={loading}
+                    disabled={createVolunteer.isPending}
                     data-testid="button-submit-volunteer"
                     className="w-full py-6 text-base rounded-xl"
                   >
-                    {loading ? "Submitting..." : "Register as Volunteer"}
+                    {createVolunteer.isPending ? "Submitting..." : "Register as Volunteer"}
                   </Button>
                 </form>
               </Form>

@@ -10,6 +10,10 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: volunteers
+    description: Volunteer registration operations
+  - name: contacts
+    description: Contact form submission operations
 paths:
   /healthz:
     get:
@@ -24,6 +28,83 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /volunteers:
+    post:
+      operationId: createVolunteer
+      tags: [volunteers]
+      summary: Register a volunteer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VolunteerInput"
+      responses:
+        "201":
+          description: Volunteer registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Volunteer"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    get:
+      operationId: listVolunteers
+      tags: [volunteers]
+      summary: List all volunteer registrations
+      responses:
+        "200":
+          description: List of volunteers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Volunteer"
+
+  /contacts:
+    post:
+      operationId: createContact
+      tags: [contacts]
+      summary: Submit a contact form
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContactInput"
+      responses:
+        "201":
+          description: Contact submission saved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Contact"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    get:
+      operationId: listContacts
+      tags: [contacts]
+      summary: List all contact submissions
+      responses:
+        "200":
+          description: List of contacts
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Contact"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +115,108 @@ components:
       required:
         - status
 
+    Volunteer:
+      type: object
+      required: [id, fullName, email, phone, city, age, occupation, availability, skills, message, createdAt]
+      properties:
+        id:
+          type: integer
+        fullName:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+        city:
+          type: string
+        age:
+          type: string
+        occupation:
+          type: string
+        availability:
+          type: string
+        skills:
+          type: array
+          items:
+            type: string
+        message:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    VolunteerInput:
+      type: object
+      required: [fullName, email, phone, city, age, occupation, availability, skills, message]
+      properties:
+        fullName:
+          type: string
+          minLength: 2
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          minLength: 10
+        city:
+          type: string
+          minLength: 2
+        age:
+          type: string
+          minLength: 1
+        occupation:
+          type: string
+          minLength: 2
+        availability:
+          type: string
+          minLength: 1
+        skills:
+          type: array
+          items:
+            type: string
+          minItems: 1
+        message:
+          type: string
+          minLength: 10
+
+    Contact:
+      type: object
+      required: [id, name, email, subject, message, createdAt]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        email:
+          type: string
+        subject:
+          type: string
+        message:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    ContactInput:
+      type: object
+      required: [name, email, subject, message]
+      properties:
+        name:
+          type: string
+          minLength: 2
+        email:
+          type: string
+          format: email
+        subject:
+          type: string
+          minLength: 3
+        message:
+          type: string
+          minLength: 20
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
