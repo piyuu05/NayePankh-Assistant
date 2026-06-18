@@ -100,3 +100,51 @@ export const ListContactsResponseItem = zod.object({
 export const ListContactsResponse = zod.array(ListContactsResponseItem)
 
 
+/**
+ * @summary Create a new conversation
+ */
+export const CreateGeminiConversationBody = zod.object({
+  "title": zod.string()
+})
+
+
+/**
+ * @summary List all conversations
+ */
+export const ListGeminiConversationsResponseItem = zod.object({
+  "id": zod.number(),
+  "title": zod.string(),
+  "createdAt": zod.coerce.date()
+})
+export const ListGeminiConversationsResponse = zod.array(ListGeminiConversationsResponseItem)
+
+
+/**
+ * @summary Send a message and stream AI response (SSE)
+ */
+export const SendGeminiMessageParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const SendGeminiMessageBody = zod.object({
+  "content": zod.string()
+})
+
+
+/**
+ * @summary List messages in a conversation
+ */
+export const ListGeminiMessagesParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const ListGeminiMessagesResponseItem = zod.object({
+  "id": zod.number(),
+  "conversationId": zod.number(),
+  "role": zod.string(),
+  "content": zod.string(),
+  "createdAt": zod.coerce.date()
+})
+export const ListGeminiMessagesResponse = zod.array(ListGeminiMessagesResponseItem)
+
+

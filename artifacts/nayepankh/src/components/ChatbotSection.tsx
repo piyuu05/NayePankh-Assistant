@@ -1,98 +1,203 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Send, Bot, User, Sparkles, MessageCircle } from "lucide-react";
+import { Send, Bot, User, Sparkles, MessageCircle, RefreshCw, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 interface Message {
   id: number;
-  role: "user" | "bot";
-  text: string;
+  role: "user" | "assistant";
+  content: string;
+  streaming?: boolean;
 }
 
-const quickReplies = [
-  "How can I volunteer?",
-  "How to donate?",
-  "What programs do you run?",
-  "Tell me about NayePankh",
+const SUGGESTED_PROMPTS = [
+  "How can I volunteer with NayePankh?",
+  "What programs do you run for youth?",
+  "How can I donate and get 80G benefits?",
+  "Tell me about upcoming events",
+  "Can I volunteer remotely?",
+  "What certificate do volunteers get?",
 ];
 
-function getBotResponse(input: string): string {
-  const q = input.toLowerCase();
+const BASE_URL = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
 
-  if (q.includes("volunteer") || q.includes("join") || q.includes("sign up")) {
-    return "Volunteering with NayePankh is simple! Fill out the Volunteer Registration Form on this page. We welcome people from all backgrounds — teachers, tech professionals, students, and more. Our volunteers commit 4–8 hours per week and can choose weekday or weekend slots. You'll receive a welcome kit and training before you begin!";
-  }
-  if (q.includes("donat") || q.includes("money") || q.includes("fund") || q.includes("contribut")) {
-    return "Thank you for your generosity! You can donate via:\n\n• UPI: nayepankh@upi\n• Bank Transfer: HDFC Bank, A/C: 1234567890, IFSC: HDFC0001234\n• Online: Visit our Donate section below\n\nAll donations above ₹500 are eligible for 80G tax exemption. Your ₹500 funds one month of education for a child!";
-  }
-  if (q.includes("program") || q.includes("activit") || q.includes("education") || q.includes("course") || q.includes("what do you do")) {
-    return "NayePankh runs several impactful programs:\n\n1. Shiksha Yatra – Free tutoring for Class 6–12 students\n2. Digital Disha – Computer literacy for underprivileged youth\n3. Aakar Mentorship – 1-on-1 mentoring with industry professionals\n4. Swabhimaan Scholarship – Merit-based financial support\n5. Community Camps – Monthly health, hygiene & life skills camps\n\nAll programs are free for beneficiaries.";
-  }
-  if (q.includes("nayepankh") || q.includes("about") || q.includes("who are you") || q.includes("tell me")) {
-    return "NayePankh Foundation (meaning 'New Wings') was founded in 2015 with a simple belief — every child deserves the chance to soar. We work with underprivileged youth across 8 cities in India, running education, mentorship, and community programs. So far, we've empowered 5,000+ youth, partnered with 50+ corporates, and disbursed over ₹2 crore in scholarships and support.";
-  }
-  if (q.includes("event") || q.includes("camp") || q.includes("workshop") || q.includes("upcoming")) {
-    return "Our upcoming events include:\n\n• Annual Education Camp – July 15, Delhi\n• Youth Leadership Workshop – Aug 3, Mumbai\n• Tree Plantation Drive – Aug 20, Bangalore\n• Skill Development Bootcamp – Sep 5, Pune\n\nScroll to the Events section to register for any of these!";
-  }
-  if (q.includes("contact") || q.includes("reach") || q.includes("email") || q.includes("phone") || q.includes("address")) {
-    return "You can reach us at:\n\n• Email: info@nayepankh.org\n• Phone: +91-98765-43210\n• Address: 42, Lajpat Nagar, New Delhi – 110024\n\nOur team responds within 24 hours on working days. You can also use the Contact form at the bottom of this page!";
-  }
-  if (q.includes("tax") || q.includes("80g") || q.includes("exemption") || q.includes("receipt")) {
-    return "Yes! All donations to NayePankh Foundation are eligible for 80G tax exemption under the Income Tax Act. You will receive a donation receipt via email within 48 hours. For amounts above ₹10,000, we also provide Form 10BE annually. Please share your PAN number while donating for tax purposes.";
-  }
-  if (q.includes("certificate") || q.includes("certif") || q.includes("document")) {
-    return "All volunteers who complete at least 3 months of active service receive:\n\n• An official Volunteer Certificate from NayePankh Foundation\n• Letter of Recommendation (on request, after 6 months)\n• A digital badge for your LinkedIn profile\n• Priority registration for future programs\n\nCertificates are also available for short-term event volunteers (min. 8 hours).";
-  }
-  if (q.includes("remote") || q.includes("online") || q.includes("work from home") || q.includes("virtual")) {
-    return "Absolutely! We have many remote volunteering opportunities:\n\n• Online tutoring via Zoom/Google Meet\n• Content creation and social media management\n• Fundraising and donor outreach\n• Curriculum development and research\n• Translation and accessibility support\n\nRemote volunteers are equally valued and receive the same recognition as on-ground volunteers!";
-  }
-  if (q.includes("hi") || q.includes("hello") || q.includes("hey") || q.includes("hola") || q.includes("namaste")) {
-    return "Namaste! Welcome to NayePankh AI Assistant. I'm here to help you learn about our volunteering opportunities, donation process, education programs, and more. How can I assist you today?";
-  }
-  if (q.includes("thank") || q.includes("thanks") || q.includes("shukriya")) {
-    return "Thank you for your kind words! It's people like you who make our mission possible. Is there anything else I can help you with? Together, we can give wings to more dreams.";
-  }
+async function createConversation(title: string): Promise<number> {
+  const res = await fetch(`${BASE_URL}/api/gemini/conversations`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+  if (!res.ok) throw new Error("Failed to create conversation");
+  const data = await res.json();
+  return data.id as number;
+}
 
-  return "Thank you for your question! Our AI assistant is learning more each day. For detailed information on that topic, please reach out to us at info@nayepankh.org or call +91-98765-43210. You can also try asking about: volunteering, donations, our programs, upcoming events, or tax benefits.";
+function TypingDots() {
+  return (
+    <div className="flex gap-1 items-center h-5 px-1">
+      {[0, 1, 2].map((i) => (
+        <span
+          key={i}
+          className="w-2 h-2 rounded-full bg-primary/50 animate-bounce"
+          style={{ animationDelay: `${i * 150}ms` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function MessageBubble({ msg }: { msg: Message }) {
+  const isUser = msg.role === "user";
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 10, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.25 }}
+      className={`flex gap-3 ${isUser ? "flex-row-reverse" : "flex-row"}`}
+    >
+      <div
+        className={`w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center shadow-sm ${
+          isUser ? "bg-accent text-white" : "bg-primary text-white"
+        }`}
+      >
+        {isUser ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
+      </div>
+      <div
+        className={`max-w-[78%] px-4 py-3 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap ${
+          isUser
+            ? "bg-primary text-white rounded-tr-sm"
+            : "bg-white text-foreground border border-border/60 rounded-tl-sm shadow-sm"
+        }`}
+      >
+        {msg.streaming && msg.content === "" ? <TypingDots /> : msg.content}
+        {msg.streaming && msg.content !== "" && (
+          <span className="inline-block w-0.5 h-3.5 bg-primary/70 ml-0.5 animate-pulse align-middle" />
+        )}
+      </div>
+    </motion.div>
+  );
 }
 
 export function ChatbotSection() {
   const [messages, setMessages] = useState<Message[]>([
     {
       id: 0,
-      role: "bot",
-      text: "Namaste! I'm the NayePankh AI Assistant. I can help you with volunteering, donations, our education programs, events, and more. How can I assist you today?",
+      role: "assistant",
+      content:
+        "Namaste! 🙏 I'm the NayePankh AI Assistant, powered by Google Gemini. I can answer your questions about volunteering, donations, our education programs, events, and more. How can I help you today?",
     },
   ]);
   const [input, setInput] = useState("");
-  const [isTyping, setIsTyping] = useState(false);
-  const [showQuickReplies, setShowQuickReplies] = useState(true);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [conversationId, setConversationId] = useState<number | null>(null);
+  const [showSuggestions, setShowSuggestions] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isTyping]);
+  }, [messages]);
 
-  const sendMessage = (text: string) => {
-    if (!text.trim()) return;
-    setShowQuickReplies(false);
+  const sendMessage = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed || isStreaming) return;
 
-    const userMsg: Message = { id: Date.now(), role: "user", text: text.trim() };
-    setMessages((prev) => [...prev, userMsg]);
-    setInput("");
-    setIsTyping(true);
+      setShowSuggestions(false);
+      setError(null);
+      setInput("");
 
-    setTimeout(() => {
-      const botReply: Message = {
-        id: Date.now() + 1,
-        role: "bot",
-        text: getBotResponse(text),
-      };
-      setIsTyping(false);
-      setMessages((prev) => [...prev, botReply]);
-    }, 1000 + Math.random() * 800);
-  };
+      const userMsg: Message = { id: Date.now(), role: "user", content: trimmed };
+      setMessages((prev) => [...prev, userMsg]);
+
+      const streamingId = Date.now() + 1;
+      setMessages((prev) => [
+        ...prev,
+        { id: streamingId, role: "assistant", content: "", streaming: true },
+      ]);
+      setIsStreaming(true);
+
+      try {
+        // Create conversation on first message
+        let convId = conversationId;
+        if (!convId) {
+          convId = await createConversation(trimmed.slice(0, 60));
+          setConversationId(convId);
+        }
+
+        abortRef.current = new AbortController();
+        const res = await fetch(
+          `${BASE_URL}/api/gemini/conversations/${convId}/messages`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ content: trimmed }),
+            signal: abortRef.current.signal,
+          }
+        );
+
+        if (!res.ok) {
+          throw new Error(`Server error: ${res.status}`);
+        }
+
+        const reader = res.body?.getReader();
+        const decoder = new TextDecoder();
+        if (!reader) throw new Error("No response stream");
+
+        let buffer = "";
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+
+          for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            const json = line.slice(6).trim();
+            if (!json) continue;
+            try {
+              const parsed = JSON.parse(json);
+              if (parsed.error) {
+                throw new Error(parsed.error);
+              }
+              if (parsed.done) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === streamingId ? { ...m, streaming: false } : m
+                  )
+                );
+              } else if (parsed.content) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === streamingId
+                      ? { ...m, content: m.content + parsed.content }
+                      : m
+                  )
+                );
+              }
+            } catch {
+              // skip malformed chunk
+            }
+          }
+        }
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        const msg =
+          err instanceof Error ? err.message : "Something went wrong. Please try again.";
+        setError(msg);
+        setMessages((prev) => prev.filter((m) => m.id !== streamingId));
+      } finally {
+        setIsStreaming(false);
+        abortRef.current = null;
+        inputRef.current?.focus();
+      }
+    },
+    [isStreaming, conversationId]
+  );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -101,9 +206,27 @@ export function ChatbotSection() {
     }
   };
 
+  const handleReset = () => {
+    abortRef.current?.abort();
+    setMessages([
+      {
+        id: Date.now(),
+        role: "assistant",
+        content:
+          "Namaste! 🙏 I'm the NayePankh AI Assistant, powered by Google Gemini. I can answer your questions about volunteering, donations, our education programs, events, and more. How can I help you today?",
+      },
+    ]);
+    setConversationId(null);
+    setShowSuggestions(true);
+    setError(null);
+    setIsStreaming(false);
+    setInput("");
+  };
+
   return (
     <section id="chatbot" className="py-24 bg-gradient-to-b from-white to-emerald-50/40">
       <div className="container mx-auto px-4 md:px-6">
+        {/* Header */}
         <motion.div
           initial={{ opacity: 0, y: 30 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -118,14 +241,15 @@ export function ChatbotSection() {
             NayePankh AI Assistant
           </h2>
           <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-            Get instant answers about volunteering, donations, programs, and more.
+            Get instant, intelligent answers about volunteering, donations, programs, and more — powered by Google Gemini.
           </p>
           <div className="inline-flex items-center gap-2 mt-4 px-4 py-2 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-sm font-medium">
             <Sparkles className="w-4 h-4" />
-            Powered by Gemini AI — Advanced Version Coming Soon
+            Powered by Google Gemini AI
           </div>
         </motion.div>
 
+        {/* Chat window */}
         <motion.div
           initial={{ opacity: 0, y: 40 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -133,104 +257,82 @@ export function ChatbotSection() {
           transition={{ duration: 0.7, delay: 0.1 }}
           className="max-w-3xl mx-auto"
         >
-          <div className="rounded-3xl border border-border/60 bg-white shadow-xl overflow-hidden">
-            {/* Chat Header */}
-            <div className="flex items-center gap-3 px-6 py-4 bg-primary text-white">
+          <div className="rounded-3xl border border-border/60 bg-white shadow-xl overflow-hidden flex flex-col">
+            {/* Header bar */}
+            <div className="flex items-center gap-3 px-5 py-4 bg-primary text-white flex-shrink-0">
               <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center">
                 <Bot className="w-5 h-5" />
               </div>
-              <div>
-                <div className="font-semibold">NayePankh Assistant</div>
-                <div className="text-xs text-white/70 flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-green-300 inline-block" />
-                  Online — typically replies instantly
+              <div className="flex-1 min-w-0">
+                <div className="font-semibold truncate">NayePankh Assistant</div>
+                <div className="text-xs text-white/70 flex items-center gap-1.5">
+                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${isStreaming ? "bg-amber-300 animate-pulse" : "bg-green-300"}`} />
+                  {isStreaming ? "Thinking…" : "Online — powered by Gemini"}
                 </div>
               </div>
-              <div className="ml-auto">
-                <MessageCircle className="w-5 h-5 text-white/50" />
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleReset}
+                  title="Start new conversation"
+                  className="p-2 rounded-lg hover:bg-white/10 transition-colors"
+                >
+                  <RefreshCw className="w-4 h-4 text-white/70" />
+                </button>
+                <MessageCircle className="w-5 h-5 text-white/40" />
               </div>
             </div>
 
             {/* Messages */}
-            <div className="h-96 overflow-y-auto p-6 space-y-4 bg-gray-50/50">
+            <div className="h-96 md:h-[460px] overflow-y-auto p-5 space-y-4 bg-gray-50/50 flex flex-col">
               <AnimatePresence initial={false}>
                 {messages.map((msg) => (
-                  <motion.div
-                    key={msg.id}
-                    initial={{ opacity: 0, y: 10, scale: 0.97 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={{ duration: 0.3 }}
-                    className={`flex gap-3 ${msg.role === "user" ? "flex-row-reverse" : "flex-row"}`}
-                  >
-                    <div
-                      className={`w-8 h-8 rounded-full flex-shrink-0 flex items-center justify-center ${
-                        msg.role === "bot"
-                          ? "bg-primary text-white"
-                          : "bg-accent text-white"
-                      }`}
-                    >
-                      {msg.role === "bot" ? (
-                        <Bot className="w-4 h-4" />
-                      ) : (
-                        <User className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div
-                      className={`max-w-[75%] px-4 py-3 rounded-2xl text-sm leading-relaxed whitespace-pre-line ${
-                        msg.role === "user"
-                          ? "bg-primary text-white rounded-tr-sm"
-                          : "bg-white text-foreground border border-border/60 rounded-tl-sm shadow-sm"
-                      }`}
-                      data-testid={`message-${msg.role}-${msg.id}`}
-                    >
-                      {msg.text}
-                    </div>
-                  </motion.div>
+                  <MessageBubble key={msg.id} msg={msg} />
                 ))}
+              </AnimatePresence>
 
-                {isTyping && (
+              {/* Error banner */}
+              <AnimatePresence>
+                {error && (
                   <motion.div
-                    key="typing"
-                    initial={{ opacity: 0, y: 10 }}
+                    initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0 }}
-                    className="flex gap-3"
+                    className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3 text-sm"
                   >
-                    <div className="w-8 h-8 rounded-full bg-primary text-white flex items-center justify-center flex-shrink-0">
-                      <Bot className="w-4 h-4" />
-                    </div>
-                    <div className="bg-white border border-border/60 rounded-2xl rounded-tl-sm px-5 py-3 shadow-sm">
-                      <div className="flex gap-1 items-center h-4">
-                        <span className="w-2 h-2 rounded-full bg-primary/40 animate-bounce [animation-delay:0ms]" />
-                        <span className="w-2 h-2 rounded-full bg-primary/40 animate-bounce [animation-delay:150ms]" />
-                        <span className="w-2 h-2 rounded-full bg-primary/40 animate-bounce [animation-delay:300ms]" />
-                      </div>
-                    </div>
+                    <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                    <button
+                      className="ml-auto text-red-400 hover:text-red-600"
+                      onClick={() => setError(null)}
+                    >
+                      ✕
+                    </button>
                   </motion.div>
                 )}
               </AnimatePresence>
+
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Quick Replies */}
+            {/* Suggested prompts */}
             <AnimatePresence>
-              {showQuickReplies && (
+              {showSuggestions && (
                 <motion.div
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: "auto" }}
                   exit={{ opacity: 0, height: 0 }}
-                  className="px-6 py-3 border-t border-border/50 bg-white"
+                  className="border-t border-border/50 bg-white px-5 py-3 flex-shrink-0"
                 >
                   <p className="text-xs text-muted-foreground mb-2 font-medium">Suggested questions:</p>
                   <div className="flex flex-wrap gap-2">
-                    {quickReplies.map((reply) => (
+                    {SUGGESTED_PROMPTS.map((prompt) => (
                       <button
-                        key={reply}
-                        onClick={() => sendMessage(reply)}
-                        data-testid={`quick-reply-${reply.replace(/\s+/g, "-").toLowerCase()}`}
-                        className="text-xs px-3 py-1.5 rounded-full border border-primary/30 text-primary bg-primary/5 hover:bg-primary hover:text-white transition-colors font-medium"
+                        key={prompt}
+                        onClick={() => sendMessage(prompt)}
+                        disabled={isStreaming}
+                        className="text-xs px-3 py-1.5 rounded-full border border-primary/30 text-primary bg-primary/5 hover:bg-primary hover:text-white transition-colors font-medium disabled:opacity-40 disabled:cursor-not-allowed"
                       >
-                        {reply}
+                        {prompt}
                       </button>
                     ))}
                   </div>
@@ -238,28 +340,36 @@ export function ChatbotSection() {
               )}
             </AnimatePresence>
 
-            {/* Input */}
-            <div className="px-4 py-4 border-t border-border/50 bg-white flex gap-3">
+            {/* Input bar */}
+            <div className="px-4 py-4 border-t border-border/50 bg-white flex gap-3 flex-shrink-0">
               <input
                 ref={inputRef}
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Ask me anything about NayePankh..."
+                disabled={isStreaming}
+                placeholder="Ask me anything about NayePankh…"
                 data-testid="input-chat-message"
-                className="flex-1 px-4 py-2.5 rounded-xl border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring transition-shadow"
+                className="flex-1 px-4 py-2.5 rounded-xl border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring transition-shadow disabled:opacity-50 min-w-0"
               />
               <Button
                 onClick={() => sendMessage(input)}
-                disabled={!input.trim() || isTyping}
+                disabled={!input.trim() || isStreaming}
                 data-testid="button-send-message"
-                className="rounded-xl px-4"
+                className="rounded-xl px-4 flex-shrink-0"
               >
                 <Send className="w-4 h-4" />
               </Button>
             </div>
           </div>
+
+          <p className="text-center text-xs text-muted-foreground mt-4">
+            AI responses are generated by Google Gemini. For urgent queries, contact us directly at{" "}
+            <a href="mailto:info@nayepankh.org" className="text-primary hover:underline">
+              info@nayepankh.org
+            </a>
+          </p>
         </motion.div>
       </div>
     </section>
