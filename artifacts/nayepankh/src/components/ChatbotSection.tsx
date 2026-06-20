@@ -7,7 +7,7 @@ interface Message {
   id: number;
   role: "user" | "assistant";
   content: string;
-  streaming?: boolean;
+  animating?: boolean;
 }
 
 const SUGGESTED_PROMPTS = [
@@ -18,19 +18,6 @@ const SUGGESTED_PROMPTS = [
   "Can I volunteer remotely?",
   "What certificate do volunteers get?",
 ];
-
-const BASE_URL = import.meta.env.BASE_URL?.replace(/\/$/, "") ?? "";
-
-async function createConversation(title: string): Promise<number> {
-  const res = await fetch(`${BASE_URL}/api/gemini/conversations`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title }),
-  });
-  if (!res.ok) throw new Error("Failed to create conversation");
-  const data = await res.json();
-  return data.id as number;
-}
 
 function TypingDots() {
   return (
@@ -48,6 +35,8 @@ function TypingDots() {
 
 function MessageBubble({ msg }: { msg: Message }) {
   const isUser = msg.role === "user";
+  const isEmpty = msg.content === "";
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 10, scale: 0.97 }}
@@ -69,9 +58,15 @@ function MessageBubble({ msg }: { msg: Message }) {
             : "bg-white text-foreground border border-border/60 rounded-tl-sm shadow-sm"
         }`}
       >
-        {msg.streaming && msg.content === "" ? <TypingDots /> : msg.content}
-        {msg.streaming && msg.content !== "" && (
-          <span className="inline-block w-0.5 h-3.5 bg-primary/70 ml-0.5 animate-pulse align-middle" />
+        {isEmpty ? (
+          <TypingDots />
+        ) : (
+          <>
+            {msg.content}
+            {msg.animating && (
+              <span className="inline-block w-0.5 h-3.5 bg-primary/70 ml-0.5 animate-pulse align-middle" />
+            )}
+          </>
         )}
       </div>
     </motion.div>
@@ -84,119 +79,128 @@ export function ChatbotSection() {
       id: 0,
       role: "assistant",
       content:
-        "Namaste! 🙏 I'm the NayePankh AI Assistant, powered by Google Gemini. I can answer your questions about volunteering, donations, our education programs, events, and more. How can I help you today?",
+        "Namaste! 🙏 I'm the NayePankh AI Assistant, powered by Google Gemini. Ask me anything about volunteering, donations, programs, events, and more!",
     },
   ]);
   const [input, setInput] = useState("");
-  const [isStreaming, setIsStreaming] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const animationRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  // Cleanup animation on unmount
+  useEffect(() => {
+    return () => {
+      if (animationRef.current) clearTimeout(animationRef.current);
+    };
+  }, []);
+
+  const animateText = useCallback((msgId: number, fullText: string) => {
+    const words = fullText.split(" ");
+    let wordIndex = 0;
+
+    const addWord = () => {
+      if (wordIndex >= words.length) {
+        // Animation complete — remove cursor
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msgId ? { ...m, animating: false } : m))
+        );
+        setIsLoading(false);
+        inputRef.current?.focus();
+        return;
+      }
+
+      const chunk = words.slice(0, wordIndex + 1).join(" ");
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, content: chunk } : m))
+      );
+      wordIndex++;
+
+      // Vary speed: faster for short words, slightly slower for longer ones
+      const delay = words[wordIndex - 1].length > 6 ? 55 : 35;
+      animationRef.current = setTimeout(addWord, delay);
+    };
+
+    addWord();
+  }, []);
+
   const sendMessage = useCallback(
     async (text: string) => {
       const trimmed = text.trim();
-      if (!trimmed || isStreaming) return;
+      if (!trimmed || isLoading) return;
 
       setShowSuggestions(false);
       setError(null);
       setInput("");
 
-      const userMsg: Message = { id: Date.now(), role: "user", content: trimmed };
-      setMessages((prev) => [...prev, userMsg]);
-
-      const streamingId = Date.now() + 1;
+      // Add user message
       setMessages((prev) => [
         ...prev,
-        { id: streamingId, role: "assistant", content: "", streaming: true },
+        { id: Date.now(), role: "user", content: trimmed },
       ]);
-      setIsStreaming(true);
+
+      // Add placeholder for assistant (shows typing dots)
+      const assistantMsgId = Date.now() + 1;
+      setMessages((prev) => [
+        ...prev,
+        { id: assistantMsgId, role: "assistant", content: "", animating: true },
+      ]);
+      setIsLoading(true);
 
       try {
         // Create conversation on first message
         let convId = conversationId;
         if (!convId) {
-          convId = await createConversation(trimmed.slice(0, 60));
+          const convRes = await fetch("/api/gemini/conversations", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: trimmed.slice(0, 60) }),
+          });
+          if (!convRes.ok) throw new Error("Failed to create conversation");
+          const convData = await convRes.json();
+          convId = convData.id as number;
           setConversationId(convId);
         }
 
-        abortRef.current = new AbortController();
-        const res = await fetch(
-          `${BASE_URL}/api/gemini/conversations/${convId}/messages`,
+        // Send message and get full response
+        const msgRes = await fetch(
+          `/api/gemini/conversations/${convId}/messages`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ content: trimmed }),
-            signal: abortRef.current.signal,
           }
         );
 
-        if (!res.ok) {
-          throw new Error(`Server error: ${res.status}`);
+        const data = await msgRes.json();
+
+        if (!msgRes.ok || data.error) {
+          throw new Error(data.error ?? `Server error ${msgRes.status}`);
         }
 
-        const reader = res.body?.getReader();
-        const decoder = new TextDecoder();
-        if (!reader) throw new Error("No response stream");
+        const responseText: string = data.content ?? "";
 
-        let buffer = "";
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() ?? "";
-
-          for (const line of lines) {
-            if (!line.startsWith("data: ")) continue;
-            const json = line.slice(6).trim();
-            if (!json) continue;
-            try {
-              const parsed = JSON.parse(json);
-              if (parsed.error) {
-                throw new Error(parsed.error);
-              }
-              if (parsed.done) {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === streamingId ? { ...m, streaming: false } : m
-                  )
-                );
-              } else if (parsed.content) {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === streamingId
-                      ? { ...m, content: m.content + parsed.content }
-                      : m
-                  )
-                );
-              }
-            } catch {
-              // skip malformed chunk
-            }
-          }
-        }
+        // Start word-by-word animation (isLoading stays true until done)
+        animateText(assistantMsgId, responseText);
       } catch (err: unknown) {
-        if (err instanceof Error && err.name === "AbortError") return;
+        setIsLoading(false);
+        // Remove the empty placeholder
+        setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
+
         const msg =
           err instanceof Error ? err.message : "Something went wrong. Please try again.";
         setError(msg);
-        setMessages((prev) => prev.filter((m) => m.id !== streamingId));
-      } finally {
-        setIsStreaming(false);
-        abortRef.current = null;
         inputRef.current?.focus();
       }
     },
-    [isStreaming, conversationId]
+    [isLoading, conversationId, animateText]
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -207,19 +211,19 @@ export function ChatbotSection() {
   };
 
   const handleReset = () => {
-    abortRef.current?.abort();
+    if (animationRef.current) clearTimeout(animationRef.current);
     setMessages([
       {
         id: Date.now(),
         role: "assistant",
         content:
-          "Namaste! 🙏 I'm the NayePankh AI Assistant, powered by Google Gemini. I can answer your questions about volunteering, donations, our education programs, events, and more. How can I help you today?",
+          "Namaste! 🙏 I'm the NayePankh AI Assistant, powered by Google Gemini. Ask me anything about volunteering, donations, programs, events, and more!",
       },
     ]);
     setConversationId(null);
     setShowSuggestions(true);
     setError(null);
-    setIsStreaming(false);
+    setIsLoading(false);
     setInput("");
   };
 
@@ -266,24 +270,26 @@ export function ChatbotSection() {
               <div className="flex-1 min-w-0">
                 <div className="font-semibold truncate">NayePankh Assistant</div>
                 <div className="text-xs text-white/70 flex items-center gap-1.5">
-                  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${isStreaming ? "bg-amber-300 animate-pulse" : "bg-green-300"}`} />
-                  {isStreaming ? "Thinking…" : "Online — powered by Gemini"}
+                  <span
+                    className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                      isLoading ? "bg-amber-300 animate-pulse" : "bg-green-300"
+                    }`}
+                  />
+                  {isLoading ? "Thinking…" : "Online — powered by Gemini"}
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={handleReset}
-                  title="Start new conversation"
-                  className="p-2 rounded-lg hover:bg-white/10 transition-colors"
-                >
-                  <RefreshCw className="w-4 h-4 text-white/70" />
-                </button>
-                <MessageCircle className="w-5 h-5 text-white/40" />
-              </div>
+              <button
+                onClick={handleReset}
+                title="Start new conversation"
+                className="p-2 rounded-lg hover:bg-white/10 transition-colors"
+              >
+                <RefreshCw className="w-4 h-4 text-white/70" />
+              </button>
+              <MessageCircle className="w-5 h-5 text-white/40" />
             </div>
 
             {/* Messages */}
-            <div className="h-96 md:h-[460px] overflow-y-auto p-5 space-y-4 bg-gray-50/50 flex flex-col">
+            <div className="h-96 md:h-[460px] overflow-y-auto p-5 space-y-4 bg-gray-50/50">
               <AnimatePresence initial={false}>
                 {messages.map((msg) => (
                   <MessageBubble key={msg.id} msg={msg} />
@@ -300,9 +306,9 @@ export function ChatbotSection() {
                     className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3 text-sm"
                   >
                     <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                    <span>{error}</span>
+                    <span className="flex-1">{error}</span>
                     <button
-                      className="ml-auto text-red-400 hover:text-red-600"
+                      className="text-red-400 hover:text-red-600 flex-shrink-0"
                       onClick={() => setError(null)}
                     >
                       ✕
@@ -323,13 +329,15 @@ export function ChatbotSection() {
                   exit={{ opacity: 0, height: 0 }}
                   className="border-t border-border/50 bg-white px-5 py-3 flex-shrink-0"
                 >
-                  <p className="text-xs text-muted-foreground mb-2 font-medium">Suggested questions:</p>
+                  <p className="text-xs text-muted-foreground mb-2 font-medium">
+                    Suggested questions:
+                  </p>
                   <div className="flex flex-wrap gap-2">
                     {SUGGESTED_PROMPTS.map((prompt) => (
                       <button
                         key={prompt}
                         onClick={() => sendMessage(prompt)}
-                        disabled={isStreaming}
+                        disabled={isLoading}
                         className="text-xs px-3 py-1.5 rounded-full border border-primary/30 text-primary bg-primary/5 hover:bg-primary hover:text-white transition-colors font-medium disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         {prompt}
@@ -348,14 +356,14 @@ export function ChatbotSection() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                disabled={isStreaming}
+                disabled={isLoading}
                 placeholder="Ask me anything about NayePankh…"
                 data-testid="input-chat-message"
                 className="flex-1 px-4 py-2.5 rounded-xl border border-input bg-background text-sm focus:outline-none focus:ring-2 focus:ring-ring transition-shadow disabled:opacity-50 min-w-0"
               />
               <Button
                 onClick={() => sendMessage(input)}
-                disabled={!input.trim() || isStreaming}
+                disabled={!input.trim() || isLoading}
                 data-testid="button-send-message"
                 className="rounded-xl px-4 flex-shrink-0"
               >
@@ -365,7 +373,7 @@ export function ChatbotSection() {
           </div>
 
           <p className="text-center text-xs text-muted-foreground mt-4">
-            AI responses are generated by Google Gemini. For urgent queries, contact us directly at{" "}
+            AI responses are generated by Google Gemini. For urgent queries, contact us at{" "}
             <a href="mailto:info@nayepankh.org" className="text-primary hover:underline">
               info@nayepankh.org
             </a>
